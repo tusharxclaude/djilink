@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds djilink from source into ~/.local/bin. Optionally installs a login agent.
+# Builds the djilink command-line tool from source into ~/.local/bin. Optionally installs a login agent.
+# For the app, use scripts/build-app.sh.
 # Env: DJILINK_REF (git ref, default v0.1.0), DJILINK_AGENT=1 to install the login agent,
 #      DJILINK_KEYCODE (default 49), DJILINK_FLAGS (default option)
 set -eu
@@ -18,9 +19,30 @@ command -v swiftc >/dev/null 2>&1 || {
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-curl -fsSL "https://raw.githubusercontent.com/$REPO/$REF/djilink.swift" -o "$tmp/djilink.swift"
+
+# Run as a file inside a checkout: build that checkout, unless a ref was asked for.
+src=""
+if [ -z "${DJILINK_REF:-}" ] && [ -f "$0" ]; then
+  dir="$(cd "$(dirname "$0")" && pwd)"
+  if [ -f "$dir/Package.swift" ] && [ -d "$dir/Sources/djilink" ]; then src="$dir"; fi
+fi
+if [ -z "$src" ]; then
+  src="$tmp/src"
+  mkdir "$src"
+  curl -fsSL "https://codeload.github.com/$REPO/tar.gz/$REF" -o "$tmp/src.tar.gz"
+  tar -xzf "$tmp/src.tar.gz" -C "$src" --strip-components=1
+fi
+
+if [ -f "$src/Package.swift" ]; then
+  swift build -c release --package-path "$src" --scratch-path "$tmp/build" --product djilink
+  cp "$(swift build -c release --package-path "$src" --scratch-path "$tmp/build" --show-bin-path)/djilink" "$tmp/djilink"
+else
+  # Refs up to v0.1.0 are a single file.
+  swiftc -O "$src/djilink.swift" -o "$tmp/djilink"
+fi
 mkdir -p "$BIN_DIR"
-swiftc -O "$tmp/djilink.swift" -o "$BIN_DIR/djilink"
+# Replace rather than overwrite, so that a running copy is not damaged.
+mv -f "$tmp/djilink" "$BIN_DIR/djilink"
 echo "Installed $BIN_DIR/djilink"
 
 if [ "${DJILINK_AGENT:-0}" = "1" ]; then
